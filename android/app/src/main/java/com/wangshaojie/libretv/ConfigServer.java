@@ -66,11 +66,15 @@ final class ConfigServer {
     private static final int FIRST_PORT = 8899;
     private static final int MAX_BODY = 256 * 1024;
     private static final long SESSION_NANOS = 10L * 60 * 1000000000L;
+    /** 硬上限：连着用也不让一个配对口令活过 2 小时，防页面挂在后台一整天 */
+    private static final long SESSION_MAX_NANOS = 2L * 60 * 60 * 1000000000L;
     private static final SecureRandom RANDOM = new SecureRandom();
     private final Host host;
     private final String token;
     private final boolean configuration;
     private final long createdAt = System.nanoTime();
+    /** 最近一次通过鉴权的时间：闲置计时从这里起算（滑动过期），不是从创建时刻起算 */
+    private volatile long lastSeen = createdAt;
     private final Semaphore requestSlots = new Semaphore(8);
     private final Set<Socket> connections = Collections.synchronizedSet(new HashSet<Socket>());
     private ServerSocket socket;
@@ -92,11 +96,19 @@ final class ConfigServer {
         token = hex.toString();
     }
 
-    boolean active() { return running && System.nanoTime() - createdAt < SESSION_NANOS; }
+    boolean active() {
+        long now = System.nanoTime();
+        // 闲置超过 10 分钟，或从开启算起超过 2 小时，都算过期
+        return running && now - lastSeen < SESSION_NANOS && now - createdAt < SESSION_MAX_NANOS;
+    }
     boolean configuration() { return configuration; }
     private boolean authorized(String supplied) {
-        return active() && supplied != null && MessageDigest.isEqual(token.getBytes(StandardCharsets.US_ASCII),
-                supplied.getBytes(StandardCharsets.US_ASCII));
+        if (!active() || supplied == null) return false;
+        if (!MessageDigest.isEqual(token.getBytes(StandardCharsets.US_ASCII),
+                supplied.getBytes(StandardCharsets.US_ASCII))) return false;
+        // 鉴权通过就算一次活动：手机上慢慢填配置时，闲置计时从这一刻重新开始，不会配到一半被踢出去
+        lastSeen = System.nanoTime();
+        return true;
     }
     String pairingAddress() { return address() + (configuration ? "/" : "/type") + "?t=" + token; }
 

@@ -23,30 +23,44 @@ public final class LibreTvApplication extends Application {
      * 而很多崩溃只在特定页面成立。多记这一行，回传日志时就能少猜一半。
      */
     static volatile String scene="";
-    /** 是否检测到过触控操作（手机/平板/触屏电视）。只要触发过一次，就不再显示搜索框的「手机扫码输入」二维码。 */
-    private static boolean touchUsed;
-    /** 是否已从 SharedPreferences 读过 touch-input（懒加载，首次调用时读） */
+    /**
+     * 是否算「这台机器是触屏」：看最近一次手指触控的时间，超过窗口期没再摸过就不算。
+     *
+     * 原来这里是个一次性布尔值：只要触发过一次手指按下，就永久不再显示搜索框的
+     * 「手机扫码输入」二维码，重启也不恢复。问题是有太多误判途径——带触摸屏的电视、
+     * 投屏或远程控制伪造的 touch 源、某些 ROM 把鼠标事件标成 touchscreen——一旦写进去，
+     * 用户只会觉得「这个功能莫名消失了」，而且没有任何办法找回来。
+     *
+     * 改成时间窗：一个月内摸过屏才认为在用触屏。真触屏设备的用户会持续摸，判定自然保持得住；
+     * 误判过的机器过一个月自动复原。老版本只写了布尔值、没有时间戳，时间戳为 0 落在窗口外——
+     * 升级后先恢复显示，等用户真去点一下屏幕再重新计时。
+     */
+    private static final long TOUCH_WINDOW_MS=30L*24*60*60*1000;
+    /** 最近一次手指触控的时间戳（毫秒）；0 表示从没触发过 */
+    private static long touchAt;
+    /** 是否已从 SharedPreferences 读过 touch-at（懒加载，首次调用时读） */
     private static boolean touchLoaded;
-    /** 读「是否用过触控」：读一次就缓存在静态变量里，之后不再碰 SharedPreferences */
+    /** 读「这台机器是否在用触屏」：读一次就缓存在静态变量里，之后不再碰 SharedPreferences */
     static synchronized boolean touchUsed(Context context){
         if(!touchLoaded){
-            touchUsed=context.getSharedPreferences("libretv",Context.MODE_PRIVATE).getBoolean("touch-input",false);
+            touchAt=context.getSharedPreferences("libretv",Context.MODE_PRIVATE).getLong("touch-at",0L);
             touchLoaded=true;
         }
-        return touchUsed;
+        return touchAt>0&&System.currentTimeMillis()-touchAt<TOUCH_WINDOW_MS;
     }
     /**
      * 记录一次触控操作。只认手指触摸屏的按下事件：鼠标、遥控器方向键、实体按键都不算。
-     * 返回 true 表示这是首次检测到触控（调用方借此立刻收起正在显示的二维码）；
-     * 一旦记下就写入 SharedPreferences（key: touch-input），重启软件后依然有效。
+     * 返回 true 表示这次触控把「非触屏」翻成了「触屏」（调用方借此立刻收起正在显示的二维码）；
+     * 时间戳写入 SharedPreferences（key: touch-at），重启软件后依然有效，但只在窗口期内算数。
      */
     static synchronized boolean noteTouch(Context context,MotionEvent ev){
         if(ev==null||ev.getActionMasked()!=MotionEvent.ACTION_DOWN)return false;
         if((ev.getSource()&InputDevice.SOURCE_TOUCHSCREEN)==0)return false;
-        if(touchUsed(context))return false;
-        touchUsed=true;touchLoaded=true;
-        context.getSharedPreferences("libretv",Context.MODE_PRIVATE).edit().putBoolean("touch-input",true).apply();
-        return true;
+        boolean was=touchUsed(context);
+        touchAt=System.currentTimeMillis();touchLoaded=true;
+        // 顺手清掉老版本留下的布尔值，免得以后有人再读到它
+        context.getSharedPreferences("libretv",Context.MODE_PRIVATE).edit().putLong("touch-at",touchAt).remove("touch-input").apply();
+        return !was;
     }
     @Override public void onCreate(){
         super.onCreate();

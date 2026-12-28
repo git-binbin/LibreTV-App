@@ -603,6 +603,10 @@ public final class MainActivity extends Activity {
         ImageView image=new ImageView(this);
         image.setImageBitmap(code);
         image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        // 位图按整数倍出，但等高布局会把 ImageView 缩到任意边长：关掉双线性过滤，
+        // 缩放交给最近邻，缩小后模块边缘才不糊成一团灰
+        android.graphics.drawable.Drawable drawable=image.getDrawable();
+        if(drawable instanceof android.graphics.drawable.BitmapDrawable)((android.graphics.drawable.BitmapDrawable)drawable).setFilterBitmap(false);
         image.setBackground(Ui.qrFocus(this));
         int pad=Ui.dp(this,6);
         image.setPadding(pad,pad,pad,pad);
@@ -618,11 +622,14 @@ public final class MainActivity extends Activity {
     private void fitMineQr(){
         View left=mineTopLeft;LinearLayout box=mineQrBox;
         if(left==null||box==null||isFinishing()||isDestroyed())return;
-        int side=left.getHeight();
-        if(side<=0){
-            if(mineQrFitPass++<6)left.post(this::fitMineQr);
+        int height=left.getHeight();
+        if(height<=0){
+            if(mineQrFitPass++<12)left.post(this::fitMineQr);
             return;
         }
+        // 左列高度决定二维码边长，但要上下都封口：4K 电视上左列可能撑到 600dp，光「等高」不设上限会把右列挤成一条；
+        // 反过来数据少时左列只有几十 dp，码会小到两米外扫不出，所以再兜一个下限
+        int side=Math.max(Ui.dp(this,110),Math.min(height,Ui.dp(this,320)));
         boolean changed=false;
         View child=box.getChildAt(0);
         if(child instanceof ImageView){
@@ -633,8 +640,8 @@ public final class MainActivity extends Activity {
         }
         ViewGroup.LayoutParams blp=box.getLayoutParams();
         if(blp!=null&&Math.abs(blp.width-side)>2){blp.width=side;box.setLayoutParams(blp);changed=true;}
-        // 二维码变宽会把左列挤窄，左列高度可能跟着变：再校一轮。挡住来回抖动，最多 6 轮
-        if(changed&&mineQrFitPass++<6)box.post(this::fitMineQr);
+        // 二维码变宽会把左列挤窄，左列高度可能跟着变：再校一轮。挡住来回抖动，最多 12 轮
+        if(changed&&mineQrFitPass++<12)box.post(this::fitMineQr);
     }
     private TextView menu(LinearLayout parent,String title,String subtitle,Runnable action){LinearLayout card=Ui.panel(this);card.setBackground(Ui.focus());Ui.focusable(card,this);card.setClickable(true);card.setOnClickListener(v->action.run());card.addView(Ui.label(this,title,17,Ui.TEXT));card.addView(Ui.gap(this,5));TextView sub=Ui.label(this,subtitle,13,Ui.MUTED);card.addView(sub);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.setMargins(0,0,0,Ui.dp(this,10));parent.addView(card,lp);
         // 聚焦时整张卡片换成实心淡青底，副标题的灰字在淡青底上偏糊 —— 聚焦时换成深色字
